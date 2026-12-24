@@ -6297,6 +6297,7 @@ function classifyZones(entry,img,modeKey){
     Headlights/taillights are separate flush lens meshes, wheels
     are separate tire+rim meshes, wings are split carbon. A part
     can never be misread from a texture colour again. */
+ if(!entry||!entry.head||!entry.body||!entry.body.index)return;
  var geo=entry.body,pos=geo.attributes.position,nor=geo.attributes.normal,
      idx=geo.index.array;
  var W=entry.head.dims[0],H=entry.head.dims[1],L=entry.head.dims[2];
@@ -6766,6 +6767,8 @@ function loadRealCar(mode){
    else classifyZones(sub,img,keys[vi]);
    return sub;
   });
+  if(!variants.length||!variants[0]||!variants[0].head||!variants[0].body)
+   throw new Error("real car model incomplete: "+mode);
   entry.variants=variants;
   entry.head=variants[0].head;entry.body=variants[0].body;
   entry.state="ready";
@@ -6916,14 +6919,23 @@ function onePartWheelGeo(r,width){
  _oneWheelCache[key]=geo;return geo;
 }
 function buildRealCar(d,isPlayer,mode){
+ d=d||{};
  var entryAll=REAL_CARS[mode],cfg=REAL_CFG[mode]||{};
  /* every car its own colourway: cIdx is the car's place in the
-    field (or traffic stream), so no two rivals share a colour */
+    field (or traffic stream), so no two rivals share a colour.
+    Max himself carries _cIdx -1 (place 0 minus one), and the ghost
+    car is built from his driver record as a non-player — a raw
+    cIdx%3 there is -1, variants[-1] is undefined, and entry.head
+    threw every frame, freezing the render. Normalise the index
+    so no caller can ever pick a body that does not exist. */
  var cIdx=d._cIdx!=null?d._cIdx:Math.abs(d.num);
+ cIdx=isFinite(cIdx)?Math.abs(Math.floor(cIdx)):0;
  /* Street rivals mix the three real bodies, same as the stand-ins */
  var variant=mode==="street"?(isPlayer||d.police?0:cIdx%3):0;
  var spec=classPaint(mode==="street"?["street","street-hatch","street-suv"][variant]:mode);
- var entry=entryAll.variants?entryAll.variants[variant]:entryAll;
+ var entry=entryAll&&entryAll.variants?entryAll.variants[variant]:entryAll;
+ if(!entry||!entry.head||!entry.body)
+  return mode==="formula"?buildCar(d,isPlayer):buildAltCar(d,isPlayer,mode);
  var head=entry.head;
  var W=head.dims[0],H=head.dims[1],L=head.dims[2];
  var cm=null;CAR_MODES.forEach(function(m){if(m.id===mode)cm=m});
@@ -10095,8 +10107,18 @@ function updateGhost(){
  if(ghost.mesh&&ghost.meshMode!==sel.carMode){
   scene.remove(ghost.mesh);ghost.mesh=null}
  if(!ghost.mesh){
+  if(ghost._failedMode===sel.carMode)return;
   ghost.meshMode=sel.carMode;
-  ghost.mesh=buildVehicle(DRIVERS[0],false);
+  try{
+   /* the ghost is Max's own #11, so build it as the player car —
+      building his record as a rival is what picked Street body
+      variant -1 and froze the game on continue */
+   ghost.mesh=buildVehicle(DRIVERS[0],true);
+  }catch(e){
+   /* a ghost that cannot build must never freeze the frame loop:
+      skip it for this mode and let the race render on */
+   ghost.mesh=null;ghost._failedMode=sel.carMode;return;
+  }
   ghost.mesh.traverse(function(o){
    o.castShadow=false;
    if(o.userData&&o.userData.tempoDecal)o.visible=false;
@@ -12356,6 +12378,7 @@ function captureRaceSnapshot(){
  syncProgressToSave();
  SAVE.raceSnapshot={
   at:Date.now(),track:track.def.id,carMode:sel.carMode,mode:G.mode,laps:G.laps,
+  tempo:!!G.tempoActive,tempoRound:SAVE.tempoCup?SAVE.tempoCup.round:null,
   time:+G.time.toFixed(2),weather:sel.weather,diff:sel.diff,wet:G.wet||0,
   strategy:G.strategy||"balanced",gridSlot:G.gridSlot,
   customLaps:G.customLaps||null,customField:G.customField||null,
@@ -12406,6 +12429,17 @@ function continueRace(){
   G.weekend={stage:SAVE.weekendSave.stage,track:SAVE.weekendSave.track,
    sprintPos:SAVE.weekendSave.sprintPos,qualiPos:SAVE.weekendSave.qualiPos,carMode:rs.carMode};
  if(rs.mode==="story")G._storyGo=true;
+ /* A continued Tempo Cup round is still a Tempo Cup round: re-arm
+    it so the finish banks points and advances the cup. Snapshots
+    saved before the tempo flag existed (Max's frozen round 5,
+    Street Showcase at Downtown City) are recognised by matching
+    the saved car/track against the cup's current round. */
+ var tc=SAVE.tempoCup,tr=tc&&tc.active?TEMPO_ROUNDS[tc.round]:null;
+ if(tr&&rs.carMode===tr.carMode&&(rs.tempo||rs.tempo==null)){
+  var tmt=modeTracks(tr.carMode);
+  if(rs.tempo||TRACKS[tmt[tr.pick%tmt.length]].id===rs.track)
+   G._tempoArmed=true;
+ }
  syncSegs();
  startRaceNow();
  /* lay the saved race back over the fresh grid */
