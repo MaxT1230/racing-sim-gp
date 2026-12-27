@@ -10088,6 +10088,7 @@ function recordSamples(dt){
 function onLapComplete(t){
  var old=null;
  SAVE.records.forEach(function(r){if(r.track===track.def.id&&r.weather===sel.weather)old=r});
+ var improved=!!(old&&t<old.time),beatenGhost=false;
  if(!old)SAVE.records.push({track:track.def.id,weather:sel.weather,time:t,mode:G.mode});
  else if(t<old.time){old.time=t;old.mode=G.mode}
  if(soloMode()&&ghost.lap.length>20){
@@ -10096,10 +10097,12 @@ function onLapComplete(t){
    if(SAVE.ghostRival)SAVE.ghostRival.beaten=(SAVE.ghostRival.beaten||0)+1;
    bigMsg("GHOST BEATEN",fmt(t)+" — BEAT-MY-LAP CODE CRACKED",1.8);
    if(typeof broadcastEvent==="function")broadcastEvent("GHOST BEATEN",fmt(t)+" · #11 MAX TEMPELMAN",3.6);
-   G._rivalGhostTime=null;
+   G._rivalGhostTime=null;beatenGhost=true;
   }
   if(!g||t<g.time)SAVE.ghosts[track.def.id]={time:t,weather:sel.weather,samples:ghost.lap.slice()};
  }
+ if(improved&&!beatenGhost){bigMsg("NEW BEST LAP!",fmt(t)+" — YOUR FASTEST HERE, MAX",1.9);
+  if(window.__rsgpHaptic)window.__rsgpHaptic([35,45,35])}
  if(typeof markAutosave==="function")markAutosave("lap-record",true);
 }
 function updateGhost(){
@@ -13822,6 +13825,31 @@ runLoadSteps([
    if(!AUTO.restored)markAutosave("first-save",true)},60]
 ],8000,function(){try{if(!track)applyRestoredSave("boot-fallback");renderSetup();renderCareer();renderAssists();
   setCamera(SAVE.settings.camera);updateModeDesc();resize()}catch(e){}startLoop()});
+/* Perfect sweep: keep the screen awake while racing and add haptics.
+   Wake lock is re-acquired after tab switches; vibration is throttled
+   and scaled by impact so rubs stay subtle and big hits thud. HUD,
+   car models and the single CAR COLOR control are untouched. */
+(function(){
+ var lock=null,lastBuzz=0;
+ window.__rsgpHaptic=function(pat){try{if(navigator.vibrate&&!document.hidden)navigator.vibrate(pat)}catch(_){}};
+ function acquire(){try{
+  if(!navigator.wakeLock||lock||document.hidden)return;
+  navigator.wakeLock.request("screen").then(function(l){lock=l;
+   l.addEventListener("release",function(){lock=null})}).catch(function(){});
+ }catch(_){}}
+ document.addEventListener("click",function(e){
+  if(e.target.closest&&e.target.closest("#splash,#startBtn,#nextBtn,#restartBtn,#resumeBtn"))acquire();
+ },true);
+ document.addEventListener("visibilitychange",function(){if(!document.hidden)acquire()});
+ if(typeof impactSound==="function"){
+  var _impact=impactSound;
+  impactSound=function(score,kind,surface){
+   var now=Date.now();
+   if(score>=1.2&&now-lastBuzz>350){lastBuzz=now;
+    window.__rsgpHaptic(Math.min(60,Math.round(12+score*10)))}
+   return _impact(score,kind,surface)};
+ }
+})();
 window.RacingSimGP={G:G,sel:sel,input:input,startRace:startRace,startRaceNow:startRaceNow,loadTrack:loadTrack,loadTrackWithLoading:loadTrackWithLoading,get loading(){return loadingActive},
  get P(){return P},get cars(){return cars},get track(){return track},
  toggleDRS:toggleDRS,openPit:openPit,choosePitTire:choosePitTire,pit:pit,playerPos:playerPos,
